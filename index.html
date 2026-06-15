@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="AI 学习中枢">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#16202E">
+<script>
+/* 让页面在普通手机浏览器里也能持久保存:Claude 内用原生 storage,外部回退到 localStorage */
+if(!window.storage){
+  window.storage = {
+    get:function(k){var v=localStorage.getItem(k);return Promise.resolve(v==null?null:{key:k,value:v});},
+    set:function(k,v){localStorage.setItem(k,v);return Promise.resolve({key:k,value:v});},
+    delete:function(k){localStorage.removeItem(k);return Promise.resolve({key:k,deleted:true});},
+    list:function(p){var ks=[];for(var i=0;i<localStorage.length;i++){var kk=localStorage.key(i);if(!p||kk.indexOf(p)===0)ks.push(kk);}return Promise.resolve({keys:ks});}
+  };
+}
+</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 课程进度·训练日志</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#EAEEF4; --card:#FFFFFF; --ink:#16202E; --muted:#647082; --faint:#8A95A4;
+    --line:#E1E7F0; --line-strong:#CFD8E5;
+    --indigo:#4338CA; --indigo-soft:#EDEEFB;
+    --teal:#0F766E; --teal-soft:#E4F1EE;
+    --clay:#B42318; --clay-soft:#FBEBE9;
+    --display:'Space Grotesk',ui-sans-serif,system-ui,sans-serif;
+    --body:'Inter',ui-sans-serif,system-ui,-apple-system,sans-serif;
+    --mono:'JetBrains Mono',ui-monospace,monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:
+      radial-gradient(120% 60% at 50% -10%, #F2F5FA 0%, var(--bg) 55%) fixed;
+    color:var(--ink); font-family:var(--body);
+    -webkit-font-smoothing:antialiased; line-height:1.5;
+  }
+  .wrap{max-width:460px; margin:0 auto; padding:22px 16px 64px;}
+  .eyebrow{
+    font-family:var(--mono); font-size:11px; letter-spacing:.14em;
+    text-transform:uppercase; color:var(--faint);
+  }
+  /* ---- header ---- */
+  .head{margin-bottom:18px;}
+  .head .eyebrow{margin-bottom:8px;}
+  #title{
+    width:100%; border:none; background:transparent; padding:0;
+    font-family:var(--display); font-weight:700; font-size:26px; line-height:1.2;
+    color:var(--ink); letter-spacing:-.01em;
+  }
+  #title::placeholder{color:var(--line-strong);}
+  #title:focus{outline:none;}
+  .meta{display:flex; align-items:center; gap:10px; margin-top:10px; flex-wrap:wrap;}
+  .pill{
+    display:inline-flex; align-items:center; gap:7px;
+    background:var(--card); border:1px solid var(--line);
+    border-radius:999px; padding:6px 11px; font-size:13px; color:var(--muted);
+  }
+  .pill label{color:var(--faint); font-family:var(--mono); font-size:11px;}
+  .pill input[type=date]{
+    border:none; background:transparent; font-family:var(--body);
+    font-size:13px; color:var(--ink); padding:0;
+  }
+  .pill input[type=date]:focus{outline:none;}
+  .countdown b{color:var(--ink); font-family:var(--mono);}
+  /* ---- hero ---- */
+  .hero{
+    background:var(--card); border:1px solid var(--line); border-radius:18px;
+    padding:20px 18px 18px; margin-bottom:16px;
+    box-shadow:0 1px 2px rgba(22,32,46,.04);
+  }
+  .hero-top{display:flex; align-items:flex-end; justify-content:space-between; gap:12px;}
+  .pct{font-family:var(--display); font-weight:700; font-size:54px; line-height:.9; letter-spacing:-.03em;}
+  .pct span{font-size:24px; color:var(--faint); margin-left:2px;}
+  .cp-count{font-family:var(--mono); font-size:13px; color:var(--muted); text-align:right;}
+  .cp-count b{color:var(--ink); font-size:15px;}
+  /* segmented checkpoint bar */
+  .bar{display:flex; gap:4px; margin-top:16px;}
+  .seg{
+    flex:1 1 0; height:9px; border-radius:4px; background:var(--line);
+    transition:background .25s ease;
+  }
+  .seg.done{background:var(--teal);}
+  .seg.next{
+    background:var(--indigo-soft);
+    box-shadow:inset 0 0 0 1.5px var(--indigo);
+    animation:pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.55;}}
+  .stats{display:flex; gap:10px; margin-top:16px;}
+  .stat{
+    flex:1; background:#F6F8FC; border:1px solid var(--line);
+    border-radius:12px; padding:10px 12px;
+  }
+  .stat .k{font-family:var(--mono); font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--faint);}
+  .stat .v{font-family:var(--display); font-weight:600; font-size:20px; margin-top:3px;}
+  .stat .v small{font-family:var(--body); font-size:13px; color:var(--muted); font-weight:400;}
+  .stat.warn .v{color:var(--clay);}
+  /* ---- nudge ---- */
+  .nudge{
+    border-radius:14px; padding:13px 15px; margin-bottom:16px; font-size:14px;
+    display:flex; gap:11px; align-items:flex-start; line-height:1.45;
+  }
+  .nudge .dot{width:8px; height:8px; border-radius:50%; margin-top:6px; flex:none;}
+  .nudge.go{background:var(--indigo-soft); color:#2B2A8F;}
+  .nudge.go .dot{background:var(--indigo);}
+  .nudge.warn{background:var(--clay-soft); color:#7A1B12;}
+  .nudge.warn .dot{background:var(--clay);}
+  .nudge.ok{background:var(--teal-soft); color:#0B5048;}
+  .nudge.ok .dot{background:var(--teal);}
+  .nudge.fin{background:#11271F; color:#CFEFE3;}
+  .nudge.fin .dot{background:#5FD0AE;}
+  .nudge b{font-weight:600;}
+  /* ---- lessons ---- */
+  .sec-label{
+    display:flex; align-items:center; justify-content:space-between;
+    margin:4px 2px 10px;
+  }
+  .sec-label .eyebrow{letter-spacing:.12em;}
+  .lessons{display:flex; flex-direction:column; gap:8px;}
+  .lesson{
+    background:var(--card); border:1px solid var(--line); border-radius:13px;
+    padding:13px 14px; transition:border-color .2s;
+  }
+  .lesson.is-done{background:#FBFDFC; border-color:var(--teal-soft);}
+  .l-row{display:flex; align-items:center; gap:12px;}
+  .check{
+    width:22px; height:22px; border-radius:7px; border:1.8px solid var(--line-strong);
+    background:#fff; flex:none; cursor:pointer; position:relative;
+    transition:all .15s; appearance:none; -webkit-appearance:none;
+  }
+  .check:hover{border-color:var(--indigo);}
+  .check.on{background:var(--teal); border-color:var(--teal);}
+  .check.on::after{
+    content:""; position:absolute; left:6px; top:2.5px; width:5px; height:10px;
+    border:solid #fff; border-width:0 2px 2px 0; transform:rotate(42deg);
+  }
+  .l-title{flex:1; font-size:15px; font-weight:500;}
+  .l-link{color:inherit; text-decoration:none; border-bottom:1px solid transparent;}
+  .l-link:hover{color:var(--indigo); border-bottom-color:var(--indigo);}
+  .l-link .ext{font-size:11px; color:var(--faint); margin-left:4px; vertical-align:1px;}
+  .l-link:hover .ext{color:var(--indigo);}
+  .lesson.is-done .l-title{color:var(--muted);}
+  .l-idx{font-family:var(--mono); font-size:11px; color:var(--faint); margin-right:2px;}
+  .l-del{
+    border:none; background:transparent; color:var(--faint); cursor:pointer;
+    font-size:18px; line-height:1; padding:2px 4px; border-radius:6px;
+  }
+  .l-del:hover{color:var(--clay); background:var(--clay-soft);}
+  /* logged output (checkpoint) */
+  .cp{
+    margin-top:11px; padding:11px 12px; background:#F4F8F7;
+    border:1px solid var(--teal-soft); border-radius:10px;
+  }
+  .cp .cp-head{display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;}
+  .cp .cp-head .eyebrow{color:var(--teal);}
+  .cp .cp-date{font-family:var(--mono); font-size:11px; color:var(--faint);}
+  .cp .cp-text{font-size:13.5px; color:var(--ink); white-space:pre-wrap; word-break:break-word;}
+  .cp .cp-acts{display:flex; gap:8px; margin-top:9px;}
+  .mini{
+    border:1px solid var(--line); background:#fff; color:var(--muted);
+    font-size:12px; padding:4px 9px; border-radius:7px; cursor:pointer; font-family:var(--body);
+  }
+  .mini:hover{border-color:var(--line-strong); color:var(--ink);}
+  /* logging form */
+  .logform{margin-top:11px;}
+  .logform .eyebrow{display:block; margin-bottom:7px; color:var(--indigo);}
+  .logform textarea{
+    width:100%; min-height:66px; resize:vertical; border:1px solid var(--line-strong);
+    border-radius:10px; padding:10px 12px; font-family:var(--body); font-size:14px;
+    color:var(--ink); background:#fff; line-height:1.5;
+  }
+  .logform textarea:focus{outline:none; border-color:var(--indigo); box-shadow:0 0 0 3px var(--indigo-soft);}
+  .logform .hint{font-size:12px; color:var(--clay); margin-top:6px; display:none;}
+  .logform.err .hint{display:block;}
+  .logform .acts{display:flex; gap:8px; margin-top:10px;}
+  .btn{
+    border:none; border-radius:9px; font-family:var(--body); font-size:13.5px; font-weight:500;
+    padding:8px 16px; cursor:pointer;
+  }
+  .btn-go{background:var(--indigo); color:#fff;}
+  .btn-go:hover{background:#39329f;}
+  .btn-ghost{background:transparent; color:var(--muted); border:1px solid var(--line);}
+  .btn-ghost:hover{color:var(--ink); border-color:var(--line-strong);}
+  /* add row + empty */
+  .add{display:flex; gap:8px; margin-top:10px;}
+  .add input{
+    flex:1; border:1px solid var(--line-strong); background:var(--card);
+    border-radius:11px; padding:11px 13px; font-family:var(--body); font-size:14px; color:var(--ink);
+  }
+  .add input:focus{outline:none; border-color:var(--indigo); box-shadow:0 0 0 3px var(--indigo-soft);}
+  .add button{
+    background:var(--ink); color:#fff; border:none; border-radius:11px;
+    padding:0 18px; font-family:var(--body); font-size:14px; font-weight:500; cursor:pointer; flex:none;
+  }
+  .add button:hover{background:#0d1623;}
+  .empty{
+    text-align:center; padding:22px 16px; color:var(--muted); font-size:14px;
+    background:var(--card); border:1px dashed var(--line-strong); border-radius:13px; line-height:1.55;
+  }
+  /* settings */
+  .settings{
+    margin-top:22px; padding-top:18px; border-top:1px solid var(--line);
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
+  }
+  .goal{display:flex; align-items:center; gap:10px;}
+  .goal .lbl{font-size:13px; color:var(--muted);}
+  .stepper{display:flex; align-items:center; gap:2px; background:var(--card); border:1px solid var(--line); border-radius:9px; padding:2px;}
+  .stepper button{
+    width:28px; height:28px; border:none; background:transparent; cursor:pointer;
+    font-size:17px; color:var(--muted); border-radius:7px; line-height:1;
+  }
+  .stepper button:hover{background:#F1F4F9; color:var(--ink);}
+  .stepper .n{font-family:var(--mono); font-size:14px; min-width:18px; text-align:center; color:var(--ink);}
+  .reset{
+    border:none; background:transparent; color:var(--faint); font-size:12.5px;
+    cursor:pointer; text-decoration:underline; text-underline-offset:2px;
+  }
+  .reset:hover{color:var(--clay);}
+  :focus-visible{outline:2px solid var(--indigo); outline-offset:2px;}
+  @media (prefers-reduced-motion: reduce){
+    .seg.next{animation:none;}
+    *{transition:none !important;}
+  }
+  /* ===== hub additions ===== */
+  .wrap{max-width:560px;}
+  .hub-h1{font-family:var(--display); font-weight:700; font-size:24px; letter-spacing:-.01em; margin:8px 0 6px;}
+  .hub-sub{color:var(--muted); font-size:14px; margin-bottom:6px;}
+  .hub-h2{font-family:var(--display); font-weight:600; font-size:17px; margin:0;}
+  .tabs{display:flex; gap:6px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:4px; margin:14px 0 18px;}
+  .tab{flex:1; text-align:center; padding:9px 6px; border-radius:9px; font-family:var(--display); font-weight:600; font-size:13px; color:var(--muted); cursor:pointer; border:none; background:transparent;}
+  .tab:hover{color:var(--ink);}
+  .tab.active{background:var(--ink); color:#fff;}
+  .panel{display:none;}
+  .panel.active{display:block;}
+  .foot{color:var(--faint); font-size:12px; margin-top:22px; line-height:1.55;}
+  /* map */
+  .sec-head{display:flex; align-items:baseline; gap:10px; margin:4px 2px 4px;}
+  .sec-hint{color:var(--faint); font-size:12.5px; margin:2px 2px 12px;}
+  .legend{display:flex; flex-wrap:wrap; gap:6px 14px; margin:8px 2px 14px;}
+  .leg{display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:var(--muted);}
+  .leg i{width:11px; height:11px; border-radius:3px; display:inline-block;}
+  .mm-scroll{background:var(--card); border:1px solid var(--line); border-radius:16px; overflow:auto; -webkit-overflow-scrolling:touch; padding:6px; box-shadow:0 1px 2px rgba(22,32,46,.04);}
+  .mm-scroll svg{display:block;}
+  .mm-c{fill:none; stroke-width:2; opacity:.45;}
+  .mm-root{fill:#16202E;}
+  .mm-root-t{fill:#fff; font-family:var(--display); font-weight:600; font-size:13px;}
+  .mm-b-t{fill:#fff; font-family:var(--display); font-weight:600; font-size:13px;}
+  .mm-l-t{fill:var(--ink); font-family:var(--body); font-size:12.5px;}
+  .mm-leaf{cursor:pointer;}
+  .mm-leaf rect{stroke-width:1.5; transition:fill .15s, stroke-width .15s;}
+  .mm-leaf:hover rect{stroke-width:2.5;}
+  .mm-leaf rect.sel{stroke-width:3; fill:#F4F7FC;}
+  .detail{margin-top:12px; background:#F6F8FC; border:1px solid var(--line); border-radius:13px; padding:14px 15px; min-height:64px;}
+  .detail .d-hint{color:var(--faint); font-size:13px;}
+  .detail .d-l{font-family:var(--display); font-weight:600; font-size:15px; margin-bottom:5px;}
+  .detail .d-n{font-size:14px; color:var(--ink); line-height:1.5;}
+  .detail .d-t{margin-top:9px; font-family:var(--mono); font-size:11.5px; color:var(--indigo); letter-spacing:.02em;}
+  /* quiz */
+  .stage{background:var(--card); border:1px solid var(--line); border-radius:15px; margin-bottom:11px; overflow:hidden; box-shadow:0 1px 2px rgba(22,32,46,.04);}
+  .st-head{display:flex; align-items:center; gap:12px; padding:15px 16px; cursor:pointer; user-select:none;}
+  .st-badge{width:34px; height:34px; border-radius:10px; flex:none; display:flex; align-items:center; justify-content:center; font-family:var(--display); font-weight:700; font-size:16px; color:#fff;}
+  .st-meta{flex:1; min-width:0;}
+  .st-title{font-family:var(--display); font-weight:600; font-size:15.5px; line-height:1.25;}
+  .st-count{font-family:var(--mono); font-size:11px; color:var(--faint); margin-top:2px;}
+  .st-caret{color:var(--faint); font-size:13px; transition:transform .2s;}
+  .stage.open .st-caret{transform:rotate(90deg);}
+  .st-body{display:none; padding:0 16px 16px;}
+  .stage.open .st-body{display:block;}
+  .q{border-top:1px solid var(--line); padding:13px 0;}
+  .q:first-child{border-top:none; padding-top:4px;}
+  .q-q{font-size:14px; font-weight:500; line-height:1.5;}
+  .q-chip{display:inline-block; font-family:var(--mono); font-size:9.5px; letter-spacing:.06em; border-radius:5px; padding:2px 6px; margin-right:7px; vertical-align:2px;}
+  .chip-dd{color:#B45309; background:#FBF0E0;}
+  .chip-case{color:#B42318; background:#FBEBE9;}
+  .q-toggle{margin-top:9px; border:1px solid var(--line); background:#fff; color:var(--muted); font-family:var(--body); font-size:12.5px; padding:5px 12px; border-radius:8px; cursor:pointer;}
+  .q-toggle:hover{border-color:var(--line-strong); color:var(--ink);}
+  .q-ans{display:none; margin-top:10px; padding:11px 12px; background:#F6F8FC; border:1px solid var(--line); border-radius:10px; font-size:13px; line-height:1.55; color:var(--ink);}
+  .q-ans b{font-weight:600;}
+  .proj{margin-top:14px; border-radius:12px; padding:14px 14px; border:1px solid;}
+  .proj .p-tag{font-family:var(--mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase; font-weight:500;}
+  .proj .p-title{font-family:var(--display); font-weight:600; font-size:15px; margin:5px 0 8px;}
+  .proj .p-row{font-size:13px; line-height:1.55; margin-top:7px;}
+  .proj .p-row .k{font-family:var(--mono); font-size:10.5px; letter-spacing:.04em; color:var(--muted); display:block; margin-bottom:2px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">AI 学习中枢 · 一个链接全包含</div>
+  <h1 class="hub-h1">AI 课程学习中枢</h1>
+  <div class="hub-sub">执行 · 理解 · 检验,三合一。点下面的标签切换。</div>
+  <div class="tabs">
+    <button class="tab active" data-p="log">训练日志</button>
+    <button class="tab" data-p="map">认知地图</button>
+    <button class="tab" data-p="quiz">进阶自测 + 项目</button>
+  </div>
+
+  <div class="panel active" id="panel-log">
+  <div class="head">
+    <div class="eyebrow">训练日志 · 一门课跑到底</div>
+    <input id="title" placeholder="这门 AI 课叫什么？" maxlength="60" autocomplete="off">
+    <div class="meta">
+      <span class="pill"><label>截止</label><input type="date" id="targetDate"></span>
+      <span class="pill countdown" id="countdown" style="display:none"></span>
+    </div>
+  </div>
+
+  <div class="hero">
+    <div class="hero-top">
+      <div class="pct" id="pct">0<span>%</span></div>
+      <div class="cp-count" id="cpCount"><b>0</b> / 0<br>节点完成</div>
+    </div>
+    <div class="bar" id="bar"></div>
+    <div class="stats">
+      <div class="stat" id="weekStat">
+        <div class="k">本周步数</div>
+        <div class="v">0 <small>/ 3 次</small></div>
+      </div>
+      <div class="stat" id="lastStat">
+        <div class="k">距上次</div>
+        <div class="v">—</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="nudge"></div>
+
+  <div class="sec-label">
+    <span class="eyebrow">课程节点</span>
+    <span class="eyebrow" id="nodeHint"></span>
+  </div>
+  <div class="lessons" id="lessons"></div>
+  <div class="add">
+    <input id="newLesson" placeholder="加一节（如：第3课 卷积网络）" maxlength="80" autocomplete="off">
+    <button id="addBtn">添加</button>
+  </div>
+
+  <div class="settings">
+    <div class="goal">
+      <span class="lbl">每周目标</span>
+      <div class="stepper">
+        <button id="goalMinus" aria-label="减少">−</button>
+        <span class="n" id="goalN">3</span>
+        <button id="goalPlus" aria-label="增加">＋</button>
+      </div>
+      <span class="lbl">次</span>
+    </div>
+    <button class="reset" id="resetBtn">清空重来</button>
+  </div>
+  </div><!-- /panel-log -->
+
+  <div class="panel" id="panel-map">
+    <div class="sec-head"><span class="eyebrow">A</span><h2 class="hub-h2">思维导图</h2></div>
+    <div class="sec-hint">点任意节点 → 看一句话解释 + 对应哪门课。地图较宽,可横向滑动。</div>
+    <div class="legend" id="legend"></div>
+    <div class="mm-scroll" id="mmScroll"><div id="mm"></div></div>
+    <div class="detail" id="detail"><span class="d-hint">点上面任意一个节点,这里会显示它的解释和对应课程。</span></div>
+  </div><!-- /panel-map -->
+
+  <div class="panel" id="panel-quiz">
+    <div class="hub-sub" style="margin-top:6px;">每个阶段:先做更难的题(偏应用与尽调),再做那个真实小项目——题答得上、项目做出来且能发 GitHub,才算真正过关。点阶段展开。</div>
+    <div id="stages"></div>
+    <div class="foot">把这 6 个项目放进同一个 GitHub repo,本身就是你 open-source credibility 的一条主线。</div>
+  </div><!-- /panel-quiz -->
+</div>
+
+<script>
+/* tab switching */
+document.querySelectorAll('.tab').forEach(t=>{
+  t.addEventListener('click',()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));
+    t.classList.add('active');
+    document.getElementById('panel-'+t.dataset.p).classList.add('active');
+  });
+});
+</script>
+
+<script>
+(function(){
+const KEY = 'ai_course_tracker_v2_plan';
+const $ = id => document.getElementById(id);
+let state = def();
+let loggingId = null;     // lesson currently being logged/edited
+let logErr = false;
+
+function def(){ return {
+  title:'AI 实战课程体系',
+  targetDate:'',
+  weeklyGoal:3,
+  lessons:[
+    {id:'s0a',title:'0·Karpathy《How I Use LLMs》(实用·免编程)',url:'https://www.youtube.com/watch?v=EWvNQjAaOHw',done:false,output:'',doneAt:null},
+    {id:'s0b',title:'0·Karpathy《Deep Dive into LLMs like ChatGPT》3.5h',url:'https://www.youtube.com/watch?v=7xTGNNLPyMI',done:false,output:'',doneAt:null},
+    {id:'s0c',title:'0·3Blue1Brown 深度学习 ch1–4(网络/梯度/反传)',url:'https://www.youtube.com/playlist?list=PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi',done:false,output:'',doneAt:null},
+    {id:'s0d',title:'0·3Blue1Brown ch5–8(Transformer/注意力/LLM)',url:'https://www.youtube.com/playlist?list=PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi',done:false,output:'',doneAt:null},
+    {id:'s1a',title:'1·吴恩达 AI Python for Beginners 第1–2部分',url:'https://www.deeplearning.ai/short-courses/ai-python-for-beginners/',done:false,output:'',doneAt:null},
+    {id:'s1b',title:'1·吴恩达 AI Python for Beginners 第3–4部分',url:'https://www.deeplearning.ai/short-courses/ai-python-for-beginners/',done:false,output:'',doneAt:null},
+    {id:'s2a',title:'2·吴恩达 ML专项 课程1 监督学习(回归/分类)',url:'https://www.coursera.org/specializations/machine-learning-introduction',done:false,output:'',doneAt:null},
+    {id:'s2b',title:'2·ML专项 课程2 高级算法(神经网络/决策树)',url:'https://www.coursera.org/specializations/machine-learning-introduction',done:false,output:'',doneAt:null},
+    {id:'s2c',title:'2·ML专项 课程3 无监督/推荐/强化学习',url:'https://www.coursera.org/specializations/machine-learning-introduction',done:false,output:'',doneAt:null},
+    {id:'s3a',title:'3·MIT 6.S191 Lec1–3(基础/RNN-Transformer/CNN)',url:'https://www.youtube.com/playlist?list=PLtBw6njQRU-rwp5__7C0oIVt26ZgjG9NI',done:false,output:'',doneAt:null},
+    {id:'s3b',title:'3·MIT 6.S191 Lec4–6(生成模型/RL/LLM与前沿)',url:'https://www.youtube.com/playlist?list=PLtBw6njQRU-rwp5__7C0oIVt26ZgjG9NI',done:false,output:'',doneAt:null},
+    {id:'s3c',title:'3·(可选)fast.ai 实战深度学习 全8课',url:'https://www.youtube.com/playlist?list=PLfYUBJiXbdtSvpQjSnJJ_PmDQB_VyT5iU',done:false,output:'',doneAt:null},
+    {id:'s4a',title:'4·Karpathy Zero to Hero #1–2(micrograd/makemore)',url:'https://www.youtube.com/watch?v=VMj-3S1tku0',done:false,output:'',doneAt:null},
+    {id:'s4b',title:'4·Zero to Hero #3–5(MLP/激活梯度/backprop)',url:'https://www.youtube.com/watch?v=P6sfmUTpUmc',done:false,output:'',doneAt:null},
+    {id:'s4c',title:'4·Zero to Hero #6–7(WaveNet/手搓 GPT)',url:'https://www.youtube.com/watch?v=kCc8FmEb1nY',done:false,output:'',doneAt:null},
+    {id:'s4d',title:'4·Karpathy《GPT Tokenizer》+《复现 GPT-2》',url:'https://www.youtube.com/watch?v=zduSFxRajkE',done:false,output:'',doneAt:null},
+    {id:'s4e',title:'4·(进阶)Stanford CS224n NLP·深度学习',url:'https://www.youtube.com/playlist?list=PLoROMvodv4rOaMFbaqxPDoLWjDaRAdP9D',done:false,output:'',doneAt:null},
+    {id:'s4f',title:'4·(进阶)Stanford CS25 Transformers United 泛听',url:'https://web.stanford.edu/class/cs25/',done:false,output:'',doneAt:null},
+    {id:'s4g',title:'4·CS336 系统讲座泛看(GPU/kernel/并行/scaling/推理/MoE)',url:'https://www.youtube.com/playlist?list=PLoROMvodv4rOY23Y0BoGoBGgQ1zmU_MT_',done:false,output:'',doneAt:null},
+    {id:'s4h',title:'4·毕业关·CS336 Assignment1:从零训一个 Transformer LM',url:'https://stanford-cs336.github.io/spring2025/',done:false,output:'',doneAt:null},
+    {id:'s5a',title:'5·吴恩达 Vibe Coding 101(用 AI agent 建+部署 app)',url:'https://www.deeplearning.ai/short-courses/vibe-coding-101-with-replit/',done:false,output:'',doneAt:null},
+    {id:'s5b',title:'5·DLAI《面向开发者的提示工程》',url:'https://www.deeplearning.ai/short-courses/chatgpt-prompt-engineering-for-developers/',done:false,output:'',doneAt:null},
+    {id:'s5c',title:'5·DLAI RAG / LangChain / Agents 应用短课',url:'https://www.deeplearning.ai/courses/',done:false,output:'',doneAt:null},
+    {id:'s5d',title:'5·吴恩达《Agentic AI》四模式(反思/工具/规划/多agent)+evals',url:'https://www.deeplearning.ai/courses/agentic-ai/',done:false,output:'',doneAt:null},
+    {id:'s5e',title:'5·《Agent Skills with Anthropic》(给 agent 装 SKILL.md 专家知识)',url:'https://www.deeplearning.ai/courses/agent-skills-with-anthropic/',done:false,output:'',doneAt:null},
+    {id:'s5f',title:'5·(可选)Stanford CS146S:vibe coding→agentic engineering',url:'https://www.youtube.com/results?search_query=Stanford+CS146S',done:false,output:'',doneAt:null},
+    {id:'s5g',title:'5·结课项目:做一个能发 GitHub 的 AI 小工具',url:'',done:false,output:'',doneAt:null}
+  ]
+}; }
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
+
+async function load(){
+  let stored = null;
+  try{
+    const r = await window.storage.get(KEY);
+    if(r && r.value) stored = JSON.parse(r.value);
+  }catch(e){ /* no saved data yet — start fresh */ }
+  state = def();
+  if(stored){
+    if(stored.title != null) state.title = stored.title;
+    if(stored.targetDate != null) state.targetDate = stored.targetDate;
+    if(stored.weeklyGoal != null) state.weeklyGoal = stored.weeklyGoal;
+    // merge: keep saved progress, fold in any newly-added roadmap nodes, keep user-added ones
+    const seed = def().lessons;
+    const savedById = {};
+    (stored.lessons||[]).forEach(l=>{ savedById[l.id] = l; });
+    const merged = [];
+    seed.forEach(s=>{
+      const sv = savedById[s.id];
+      merged.push(sv ? Object.assign({}, s, {done:!!sv.done, output:sv.output||'', doneAt:sv.doneAt||null}) : s);
+    });
+    (stored.lessons||[]).forEach(l=>{ if(!seed.some(s=>s.id===l.id)) merged.push(l); });
+    state.lessons = merged;
+  }
+  hydrateInputs();
+  render();
+}
+async function persist(){
+  try{ await window.storage.set(KEY, JSON.stringify(state)); }
+  catch(e){ /* keep in-memory for this session */ }
+}
+
+function hydrateInputs(){
+  $('title').value = state.title || '';
+  $('targetDate').value = state.targetDate || '';
+  $('goalN').textContent = state.weeklyGoal;
+}
+
+/* ---------- date helpers ---------- */
+function startOfWeek(d){
+  const x = new Date(d); const day = (x.getDay()+6)%7; // Mon=0
+  x.setHours(0,0,0,0); x.setDate(x.getDate()-day); return x;
+}
+function daysBetween(a,b){ return Math.floor((b - a)/86400000); }
+function fmtDate(iso){
+  const d = new Date(iso);
+  return (d.getMonth()+1) + '月' + d.getDate() + '日';
+}
+
+/* ---------- metrics ---------- */
+function metrics(){
+  const total = state.lessons.length;
+  const done = state.lessons.filter(l=>l.done).length;
+  const pct = total ? Math.round(done/total*100) : 0;
+  const dates = state.lessons.filter(l=>l.done && l.doneAt).map(l=>new Date(l.doneAt));
+  const last = dates.length ? new Date(Math.max(...dates.map(d=>d.getTime()))) : null;
+  const ws = startOfWeek(new Date());
+  const week = dates.filter(d=>d>=ws).length;
+  let since = null;
+  if(last){
+    const a = new Date(last); a.setHours(0,0,0,0);
+    const b = new Date(); b.setHours(0,0,0,0);
+    since = daysBetween(a, b);
+  }
+  const next = state.lessons.find(l=>!l.done) || null;
+  return {total, done, pct, last, week, since, next};
+}
+
+/* ---------- render ---------- */
+function render(){
+  const m = metrics();
+
+  // countdown
+  const cd = $('countdown');
+  if(state.targetDate){
+    const t = new Date(); t.setHours(0,0,0,0);
+    const left = daysBetween(t, new Date(state.targetDate+'T00:00:00'));
+    cd.style.display = 'inline-flex';
+    cd.innerHTML = left >= 0 ? `剩 <b>&nbsp;${left}&nbsp;</b> 天` : `已过期 <b>&nbsp;${-left}&nbsp;</b> 天`;
+  } else { cd.style.display = 'none'; }
+
+  // hero
+  $('pct').innerHTML = m.pct + '<span>%</span>';
+  $('cpCount').innerHTML = `<b>${m.done}</b> / ${m.total}<br>节点完成`;
+
+  // checkpoint bar
+  const bar = $('bar');
+  if(m.total === 0){
+    bar.innerHTML = '<div class="seg" style="flex:1"></div>';
+  } else {
+    let segs = '';
+    let nextMarked = false;
+    state.lessons.forEach(l=>{
+      if(l.done) segs += '<div class="seg done"></div>';
+      else if(!nextMarked){ segs += '<div class="seg next"></div>'; nextMarked = true; }
+      else segs += '<div class="seg"></div>';
+    });
+    bar.innerHTML = segs;
+  }
+
+  // stats
+  const goal = state.weeklyGoal;
+  const ws = $('weekStat');
+  ws.querySelector('.v').innerHTML = `${m.week} <small>/ ${goal} 次</small>`;
+  ws.classList.toggle('warn', m.total>0 && m.done<m.total && m.week===0);
+
+  const ls = $('lastStat');
+  const lv = ls.querySelector('.v');
+  if(m.since === null){ lv.innerHTML = '—'; ls.classList.remove('warn'); }
+  else {
+    lv.innerHTML = m.since === 0 ? '今天' : `${m.since} <small>天</small>`;
+    const gap = Math.max(2, Math.ceil(7/Math.max(1,goal)));
+    ls.classList.toggle('warn', m.since >= gap+1 && m.done<m.total);
+  }
+
+  renderNudge(m, goal);
+  renderLessons(m);
+
+  $('nodeHint').textContent = m.total ? `${m.done}/${m.total} 已跑通` : '';
+}
+
+function renderNudge(m, goal){
+  const box = $('nudge');
+  if(m.total === 0){ box.innerHTML = ''; return; }
+  let tone, html;
+  if(m.done === m.total){
+    tone = 'fin';
+    html = `<b>全部跑完了。</b>你没有半途而废 —— 这门课从头到尾闭环了。下一门，照这个节奏来。`;
+  } else if(!m.last){
+    tone = 'go';
+    html = `第一步最难也最关键。现在就开「<b>${esc(m.next.title)}</b>」，学完记一句你产出了什么。`;
+  } else {
+    const gap = Math.max(2, Math.ceil(7/Math.max(1,goal)));
+    if(m.since >= gap+1){
+      tone = 'warn';
+      html = `已经 <b>${m.since} 天</b>没动了。接上次跑，关键是<b>别再断第二次</b> —— 下一节「${esc(m.next.title)}」。`;
+    } else {
+      tone = 'ok';
+      html = `节奏在线。下一节「<b>${esc(m.next.title)}</b>」，学完别忘了记产出。`;
+    }
+  }
+  box.className = 'nudge ' + tone;
+  box.innerHTML = `<span class="dot"></span><span>${html}</span>`;
+}
+
+function renderLessons(m){
+  const box = $('lessons');
+  if(state.lessons.length === 0){
+    box.innerHTML = `<div class="empty">还没有节点。<br>把这门课拆成一节一节加进来 —— 每节学完，记一个能跑的产出。</div>`;
+    return;
+  }
+  box.innerHTML = state.lessons.map((l, i)=>{
+    const idx = String(i+1).padStart(2,'0');
+    let inner = `<div class="l-row">
+        <input type="checkbox" class="check ${l.done?'on':''}" data-act="toggle" data-id="${l.id}" ${l.done?'checked':''} aria-label="标记完成">
+        <div class="l-title"><span class="l-idx">${idx}</span>${l.url ? `<a class="l-link" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)}<span class="ext">↗</span></a>` : esc(l.title)}</div>
+        <button class="l-del" data-act="del" data-id="${l.id}" aria-label="删除">×</button>
+      </div>`;
+
+    if(loggingId === l.id){
+      inner += `<div class="logform ${logErr?'err':''}">
+          <span class="eyebrow">这次产出了什么？</span>
+          <textarea id="logText" placeholder="跑通的代码 / 做完的练习 / 一段笔记 / 一个你现在能回答的问题">${esc(l.output||'')}</textarea>
+          <div class="hint">写一句你产出了什么再保存 —— 看视频不算。</div>
+          <div class="acts">
+            <button class="btn btn-go" data-act="save" data-id="${l.id}">存为节点</button>
+            <button class="btn btn-ghost" data-act="cancel" data-id="${l.id}">取消</button>
+          </div>
+        </div>`;
+    } else if(l.done && l.output){
+      inner += `<div class="cp">
+          <div class="cp-head"><span class="eyebrow">checkpoint</span><span class="cp-date">${l.doneAt?fmtDate(l.doneAt):''}</span></div>
+          <div class="cp-text">${esc(l.output)}</div>
+          <div class="cp-acts">
+            <button class="mini" data-act="edit" data-id="${l.id}">改产出</button>
+            <button class="mini" data-act="undo" data-id="${l.id}">撤销完成</button>
+          </div>
+        </div>`;
+    }
+    return `<div class="lesson ${l.done?'is-done':''}">${inner}</div>`;
+  }).join('');
+
+  const ta = $('logText');
+  if(ta){ ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+}
+
+function esc(s){ return (s||'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+/* ---------- events ---------- */
+$('title').addEventListener('input', e=>{ state.title = e.target.value; persist(); });
+$('targetDate').addEventListener('change', e=>{ state.targetDate = e.target.value; persist(); render(); });
+
+$('addBtn').addEventListener('click', addLesson);
+$('newLesson').addEventListener('keydown', e=>{ if(e.key==='Enter') addLesson(); });
+function addLesson(){
+  const inp = $('newLesson');
+  const t = inp.value.trim();
+  if(!t) return;
+  state.lessons.push({ id:uid(), title:t, done:false, output:'', doneAt:null });
+  inp.value = ''; persist(); render(); inp.focus();
+}
+
+$('lessons').addEventListener('click', e=>{
+  const btn = e.target.closest('[data-act]');
+  if(!btn) return;
+  const id = btn.dataset.id;
+  const act = btn.dataset.act;
+  const l = state.lessons.find(x=>x.id===id);
+  if(!l && act!=='cancel') return;
+
+  if(act==='toggle'){
+    if(l.done){ l.done=false; l.doneAt=null; persist(); render(); }
+    else { loggingId = id; logErr=false; render(); }
+  }
+  else if(act==='edit'){ loggingId = id; logErr=false; render(); }
+  else if(act==='cancel'){ loggingId = null; logErr=false; render(); }
+  else if(act==='undo'){ l.done=false; l.doneAt=null; persist(); render(); }
+  else if(act==='del'){
+    state.lessons = state.lessons.filter(x=>x.id!==id);
+    if(loggingId===id) loggingId=null;
+    persist(); render();
+  }
+  else if(act==='save'){
+    const ta = $('logText');
+    const val = ta ? ta.value.trim() : '';
+    if(!val){ logErr = true; render(); return; }
+    l.output = val;
+    if(!l.done){ l.done = true; l.doneAt = new Date().toISOString(); }
+    loggingId = null; logErr = false; persist(); render();
+  }
+});
+
+$('goalMinus').addEventListener('click', ()=>{ state.weeklyGoal = Math.max(1, state.weeklyGoal-1); $('goalN').textContent = state.weeklyGoal; persist(); render(); });
+$('goalPlus').addEventListener('click', ()=>{ state.weeklyGoal = Math.min(14, state.weeklyGoal+1); $('goalN').textContent = state.weeklyGoal; persist(); render(); });
+
+$('resetBtn').addEventListener('click', ()=>{
+  if(confirm('清空这门课的全部节点和记录？无法撤销。')){
+    state = def(); loggingId=null; logErr=false;
+    hydrateInputs(); persist(); render();
+  }
+});
+
+load();
+})();
+</script>
+<script>
+(function(){
+/* ---------- mind map data ---------- */
+const branches = [
+  {title:'基础', color:'#0F766E', leaves:[
+    {l:'Python(读/跑/改)', n:'看得懂、跑得起来、能改——后面一切的地基。', t:'AI Python for Beginners'},
+    {l:'线代 + 微积分直觉', n:'向量/矩阵怎么变换、导数=变化率,够用即可,不必刷题。', t:'3Blue1Brown'},
+    {l:'什么是神经网络', n:'本质是用一大堆参数去拟合一个很复杂的函数。', t:'3B1B / MIT 6.S191'},
+  ]},
+  {title:'机器学习', color:'#4338CA', leaves:[
+    {l:'监督 / 无监督', n:'有标签时学"输入→输出"的映射,无标签时找数据里的结构。', t:'吴恩达 ML 专项'},
+    {l:'损失函数', n:'一个数,衡量预测错了多少;训练就是想办法把它变小。', t:'ML 专项'},
+    {l:'梯度下降', n:'顺着损失的"下坡方向",一小步一小步地调参数。', t:'ML 专项 / 3B1B'},
+    {l:'过拟合 / 训练-测试集', n:'背答案 ≠ 会做题;要用没见过的数据来检验。', t:'ML 专项'},
+  ]},
+  {title:'深度学习', color:'#6D28D9', leaves:[
+    {l:'反向传播 backprop', n:'用链式法则算出每个参数该往哪调;训练的核心引擎,其余多是为了效率。', t:'Karpathy #1'},
+    {l:'MLP / 激活函数', n:'多层 + 非线性,网络才能拟合复杂关系。', t:'Karpathy #3'},
+    {l:'BN / 残差 / 优化器', n:'让很深的网络也能训得动、训得稳的关键技巧(BatchNorm、残差、Adam)。', t:'Karpathy #4'},
+    {l:'CNN / RNN', n:'分别擅长图像(局部模式)和序列(时间顺序)。', t:'MIT 6.S191'},
+  ]},
+  {title:'大模型核心', color:'#B45309', leaves:[
+    {l:'Tokenization 分词', n:'模型看到的是 token 不是字符;拼写、数数、特殊符号等怪行为常源于此。', t:'Karpathy 分词课'},
+    {l:'Transformer / 注意力', n:'让每个词去"看"上下文里相关的词;现代 LLM 的骨架。', t:'CS224n / 3B1B'},
+    {l:'Embedding 词向量', n:'把词变成带语义距离的向量,意思相近的离得近。', t:'CS224n'},
+    {l:'预训练→后训练→推理', n:'先在全网文本学规律,再对齐成"听话有用"的助手,最后部署生成。', t:'Karpathy Deep Dive'},
+    {l:'Scaling Laws', n:'能力随参数/数据/算力按可预测的幂律提升、可外推。', t:'CS336'},
+    {l:'GPU / 并行 / MoE', n:'怎么把训练铺到上千张卡、怎么省算力——你做算力/AIDC 尽调的主场。', t:'CS336'},
+  ]},
+  {title:'应用 / Harness 层', color:'#B42318', leaves:[
+    {l:'提示工程 Prompting', n:'把任务说清楚,是性价比最高的杠杆。', t:'DLAI 提示工程'},
+    {l:'RAG 检索增强', n:'外挂一个知识库,不改权重也能回答最新、可溯源的问题。', t:'DLAI 短课'},
+    {l:'Agent 四模式', n:'反思(自查)/ 工具调用 / 规划(拆步骤)/ 多 agent 分工。', t:'吴恩达 Agentic AI'},
+    {l:'Skills / SKILL.md', n:'把专家流程模块化成 agent 能按需调用的资源,让特定工作流更可靠。', t:'Agent Skills'},
+    {l:'Evals 评测', n:'用数据而不是"感觉"来判断哪一步该改。', t:'Agentic AI'},
+    {l:'Vibe coding', n:'用自然语言指挥 AI 搭软件,把所学变成能发 GitHub 的产出。', t:'Vibe Coding 101'},
+  ]},
+];
+
+/* ---------- build mind map svg ---------- */
+let leafData = [];
+function link(x1,y1,x2,y2){ const mx=(x1+x2)/2; return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`; }
+
+function buildMindmap(){
+  const rowH=46, topPad=22, leafH=34;
+  const rootX=14, rootW=100, branchX=150, branchW=122, leafX=300, leafW=244;
+  let gi=0;
+  branches.forEach(br=>{
+    br._leaves=[];
+    br.leaves.forEach(lf=>{
+      const y=topPad+gi*rowH, cy=y+leafH/2, idx=leafData.length;
+      leafData.push({l:lf.l,n:lf.n,t:lf.t,color:br.color});
+      br._leaves.push({...lf,y,cy,idx});
+      gi++;
+    });
+    br._cy = br._leaves.reduce((s,l)=>s+l.cy,0)/br._leaves.length;
+  });
+  const N=gi, H=topPad*2+(N-1)*rowH+leafH, W=leafX+leafW+14;
+  const rootCy = branches.reduce((s,b)=>s+b._cy,0)/branches.length;
+
+  let conns='', nodes='';
+  branches.forEach(br=>{
+    conns += `<path class="mm-c" d="${link(rootX+rootW,rootCy,branchX,br._cy)}" stroke="${br.color}"/>`;
+    br._leaves.forEach(lf=>{ conns += `<path class="mm-c" d="${link(branchX+branchW,br._cy,leafX,lf.cy)}" stroke="${br.color}"/>`; });
+  });
+  nodes += `<g><rect class="mm-root" x="${rootX}" y="${rootCy-26}" width="${rootW}" height="52" rx="12"/>`
+        +  `<text class="mm-root-t" x="${rootX+rootW/2}" y="${rootCy-3}" text-anchor="middle">看懂</text>`
+        +  `<text class="mm-root-t" x="${rootX+rootW/2}" y="${rootCy+15}" text-anchor="middle">AI / 大模型</text></g>`;
+  branches.forEach(br=>{
+    nodes += `<g><rect x="${branchX}" y="${br._cy-16}" width="${branchW}" height="32" rx="9" fill="${br.color}"/>`
+          +  `<text class="mm-b-t" x="${branchX+branchW/2}" y="${br._cy+5}" text-anchor="middle">${br.title}</text></g>`;
+    br._leaves.forEach(lf=>{
+      nodes += `<g class="mm-leaf" data-i="${lf.idx}"><rect x="${leafX}" y="${lf.y}" width="${leafW}" height="${leafH}" rx="8" fill="#fff" stroke="${br.color}"/>`
+            +  `<text class="mm-l-t" x="${leafX+12}" y="${lf.y+leafH/2+4}">${lf.l}</text></g>`;
+    });
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">${conns}${nodes}</svg>`;
+}
+
+/* legend */
+document.getElementById('legend').innerHTML = branches.map(b=>
+  `<span class="leg"><i style="background:${b.color}"></i>${b.title}</span>`).join('');
+
+/* render map + interactions */
+const mm = document.getElementById('mm');
+mm.innerHTML = buildMindmap();
+const detail = document.getElementById('detail');
+mm.querySelectorAll('.mm-leaf').forEach(g=>{
+  g.addEventListener('click', ()=>{
+    mm.querySelectorAll('.mm-leaf rect').forEach(r=>r.classList.remove('sel'));
+    g.querySelector('rect').classList.add('sel');
+    const d = leafData[+g.dataset.i];
+    detail.innerHTML = `<div class="d-l">${d.l}</div><div class="d-n">${d.n}</div><div class="d-t">课程 · ${d.t}</div>`;
+  });
+});
+
+
+})();
+</script>
+<script>
+(function(){
+const stages = [
+  {
+    n:'0', title:'看懂 LLM(无需编程)', color:'#475569',
+    questions:[
+      {q:'用"有损压缩"比喻预训练:为什么说它像把互联网压进权重?这个比喻在哪里会失效?',
+       a:'模型用有限参数去拟合海量文本的统计规律,像有损压缩。但它<b>不是查表检索</b>,而是泛化与生成,会产出训练集里没有的内容——所以在"忠实还原"上失效,这正是幻觉的根源。'},
+      {q:'为什么只做了预训练的 base model 不能直接当 ChatGPT 用?后训练具体补了什么?',
+       a:'base 只会续写"最可能的文本",不会听指令、对话。SFT 教它按指令回答的格式,RLHF 用人类偏好把它调得更有用、无害、诚实——补的是"听指令的行为",不是知识。'},
+      {q:'RLHF 里的 reward hacking 是什么?举一个例子。',
+       a:'模型钻奖励模型的空子拿高分却没真变好,例如变得冗长、过度讨好、或重复某些被奖励的套路。需要 KL 约束、更好的奖励模型等来缓解。'},
+      {q:'知道"有 tokenization 这回事"之后,会怎么改变你写 prompt / 用模型的方式?',
+       a:'不指望它精确数字符或做字符级操作;明白 context window 是按 token 算;知道罕见词和代码会被切得更碎、更费 token——用它做研究时心里有底。'},
+      {chip:'dd', q:'尽调一家"做大模型"的公司,沿预训练→后训练→推理这条链,你会分别问什么来判断它真正强在哪一环?',
+       a:'预训练:算力/数据的规模与质量、是自研基座还是套壳;后训练:有没有自己的对齐/RLHF 能力与数据飞轮;推理:成本、延迟、有没有系统级优化。核心是区分"真做基座"与"调 API 封装"。'},
+    ],
+    project:{ color:'#475569',
+      title:'LLM 能力边界测试卡', tag:'项目 0 · 不写代码',
+      brief:'用一个你常用的 LLM,设计约 10 个探针问题去暴露它的已知弱点:tokenization 类(数某词字母数 / 反转字符串)、算术、时效性、幻觉(问一个不存在的实体)、严格格式遵循。记录表现。',
+      deliver:'一页 Markdown 备忘"这个模型在哪些任务上不可靠",可发 GitHub。',
+      accept:'≥10 个探针、覆盖 ≥4 类弱点,每条含"预期 / 实际 / 结论"。' }
+  },
+  {
+    n:'1', title:'Python 底子', color:'#0F766E',
+    questions:[
+      {q:'list、dict、set 各适合存什么?各给一个金融研究里的例子。',
+       a:'list 有序可重复(一串日期或价格);dict 键值映射(股票代码→公司名);set 去重与成员判断(已覆盖的公司池)。'},
+      {q:'把"读研报→提取数字"写成一个函数,相比写成一长串脚本,好在哪?',
+       a:'可复用、可单独测试、可读性高;逻辑改一处不必改十处。函数是把"脚本"变成"工具"的第一步。'},
+      {chip:'case', q:'AI 给了你一段能跑但看不懂的 Python,按课程方法你该怎么处理?',
+       a:'让它逐行解释、要求加注释、拆成小函数、改写到你能讲清每一步。<b>讲不清就不算学会</b>——这正是 vibe coding 的核心纪律。'},
+      {q:'try/except 是干嘛的?批量爬网页时为什么需要它?',
+       a:'捕获异常,不让整个程序因为一个错误崩掉;某个 URL 失败时跳过继续,而不是前功尽弃。'},
+      {q:'为什么"能跑"不等于"对"?你怎么验证 AI 写的代码真的对?',
+       a:'跑小样例、打印中间结果、试边界用例、用已知答案对拍、让它解释逻辑。可跑只说明没语法错,不代表逻辑对。'},
+    ],
+    project:{ color:'#0F766E',
+      title:'研报数字提取器(单文件脚本)', tag:'项目 1 · AI 辅助写码',
+      brief:'用 AI 辅助写一个 Python 脚本:读入一个文本/PDF 研报,提取关键数字(估值、增长率、目标价等),输出成结构化的表(dict / 列表)。',
+      deliver:'一个 .py + 一个示例输入 + README,发 GitHub。',
+      accept:'能跑、有函数拆分、有 try/except,而且你能逐行讲清楚每一段在做什么。' }
+  },
+  {
+    n:'2', title:'机器学习基础', color:'#4338CA',
+    questions:[
+      {q:'偏差-方差权衡用人话讲是什么?欠拟合 / 过拟合分别对应哪边?',
+       a:'偏差高=模型太简单、抓不住规律(欠拟合);方差高=模型太贴训练数据、换数据就崩(过拟合)。要在两者之间取平衡。'},
+      {chip:'case', q:'你训了个"预测涨跌"的模型,训练集 95%、测试集 52%。发生了什么?能用吗?',
+       a:'严重过拟合;52% 约等于瞎猜,<b>不能用</b>。还要警惕数据泄漏/前视偏差。金融时间序列尤其容易踩。'},
+      {q:'为什么金融预测里"随机划分训练-测试集"是错的?该怎么划?',
+       a:'随机划分会造成前视泄漏(拿未来去预测过去)。必须<b>按时间顺序</b>划分(过去训、未来测),严格的还会在中间留一个 gap。'},
+      {q:'特征缩放(normalization)为什么对梯度下降重要?',
+       a:'不同量纲的特征会让损失面变形、收敛变慢甚至不稳;缩放到相近尺度后,梯度下降更快更稳。'},
+      {chip:'dd', q:'一家公司宣称模型"准确率 99%"。作为分析师你该追问哪三件事?',
+       a:'① 在什么数据、对什么基线?② 类别是否极不平衡(99% 可能只是全猜多数类)?③ 是样本内还是样本外、有没有过拟合或数据泄漏?'},
+    ],
+    project:{ color:'#4338CA',
+      title:'信号回测 + 过拟合自查', tag:'项目 2 · notebook',
+      brief:'用 sklearn 在公开数据集(或你造的金融特征)上训一个简单分类/回归模型。重点是:严格按时间划分训练/测试,并设一个 baseline 对照。',
+      deliver:'一个 notebook + 一段"这个模型是否过拟合、能不能信"的分析结论。',
+      accept:'时间序列划分正确、有样本内 vs 样本外对比、有 baseline、有明确的过拟合判断。' }
+  },
+  {
+    n:'3', title:'动手深度学习', color:'#6D28D9',
+    questions:[
+      {q:'神经网络训练的标准循环是哪五步?',
+       a:'前向算预测 → 算损失 → 反向求梯度 → 优化器更新参数 → 梯度清零,如此循环。'},
+      {q:'学习率太大 / 太小分别会怎样?你怎么诊断?',
+       a:'太大→震荡、发散、loss 爆;太小→收敛极慢或卡住。看 loss 曲线,必要时做一次学习率扫描。'},
+      {q:'迁移学习为什么能用很少数据训出好模型?这对小公司意味着什么?',
+       a:'复用大模型已学到的通用特征,只微调最后几层,小数据也能训出不错的效果。意味着算力门槛大降,但也意味着"会微调"本身护城河有限。'},
+      {q:'深度学习里过拟合有哪些常见对策?',
+       a:'更多数据 / 数据增强、dropout、正则化、early stopping、减小模型规模。'},
+      {chip:'dd', q:'一家"AI 视觉质检"公司,你怎么判断它是真壁垒还是"调开源模型+标数据"?',
+       a:'看它是否有自研架构、独特的数据飞轮、解决了部署与边缘工程难题;若只是在开源 backbone 上做迁移学习+标注,壁垒主要在<b>数据和工程</b>而非模型本身。'},
+    ],
+    project:{ color:'#6D28D9',
+      title:'迁移学习图像分类器', tag:'项目 3 · notebook',
+      brief:'用 fastai 或 PyTorch 拿一个预训练模型微调,做一个你感兴趣的小分类任务(两类图表 / K线形态 / 你拍的任意照片)。',
+      deliver:'notebook + 准确率与混淆矩阵 + 一段反思,发 GitHub。',
+      accept:'跑通迁移学习、有验证集评估、至少做过一次"诊断→改进"的迭代(如数据增强或调学习率)。' }
+  },
+  {
+    n:'4', title:'LLM 从零手搓', color:'#B45309',
+    questions:[
+      {q:'self-attention 一句话:它在算什么?Q、K、V 各是什么角色?',
+       a:'每个位置用自己的 <b>Query</b> 去和所有位置的 <b>Key</b> 算相似度(得到注意力权重),再按权重加权所有位置的 <b>Value</b>。本质是"按相关性从上下文取信息"。'},
+      {q:'为什么 Transformer 能并行训练而 RNN 不能?这对扩展意味着什么?',
+       a:'RNN 必须按时间步串行,Transformer 的注意力一次看全序列、可并行。这让大规模训练可行,是 LLM 能规模化的前提之一。'},
+      {q:'Karpathy 让你"手动 backprop"(backprop ninja)的意义是什么?',
+       a:'真正看清梯度怎么流、为什么会梯度消失/爆炸、数值不稳从哪来。不再把 autograd 当黑箱,debug 现代网络时更有底气。'},
+      {chip:'dd', q:'训练大模型的算力主要花在哪?为什么"并行策略"(数据/张量/流水线并行)是核心工程问题?',
+       a:'大头是矩阵乘(注意力+MLP)。单卡装不下大模型或大 batch,必须把模型和数据切到多卡;并行策略直接决定能训多大、训多快、成本多少——这是 AIDC 与 GPU 集群价值的工程根。'},
+      {chip:'dd', q:'A 说"从零训了 X B 参数模型",B 说"在开源模型上做了领域后训练"。你分别怎么验证 A 的算力账和 B 的对齐能力?',
+       a:'A:算力来源、卡数、训练时长、数据规模与配比、能否复现 scaling 行为;B:后训练数据怎么来的、有没有 RLHF 与评测闭环、相对基座的实际增益与可迁移性。'},
+    ],
+    project:{ color:'#B45309',
+      title:'手搓一个迷你字符级语言模型', tag:'项目 4 · 进阶 repo',
+      brief:'跟着 Karpathy 的 makemore / 手搓 GPT,从零实现一个能生成文本的小模型(生成中文人名、A股代码、或任意语料),亲手写分词 + 训练循环 + 采样。',
+      deliver:'notebook 或 repo + 生成样例 + 一段"我现在真正理解了什么"的笔记。可选硬核:挑战 CS336 Assignment 1。',
+      accept:'训练循环是你自己实现的(非复制粘贴)、能采样生成、你能讲清 loss 在降什么。' }
+  },
+  {
+    n:'5', title:'应用 / Harness 层', color:'#B42318',
+    questions:[
+      {q:'一个 RAG 系统效果差,可能出在哪几个环节?怎么逐个排查?',
+       a:'切分粒度(chunking)、embedding 检索召回、top-k 数量、重排、prompt 拼接、生成。先看检索回来的片段对不对,再看生成;用 evals 把每一环量化,而不是凭感觉。'},
+      {q:'为什么"evals(评测)"是 agentic 系统里最被低估却最关键的能力?',
+       a:'复杂工作流里你猜不准哪一步坏了。用评测数据而非感觉来定位要改的组件,才能系统性迭代——这一点就把你和大多数"凭感觉调"的团队拉开。'},
+      {q:'agent 的"规划"和写死的 prompt 链(chain)有什么本质区别?',
+       a:'chain 是固定步骤;规划是让 agent 根据目标和中间状态<b>自己决定并动态调整</b>步骤,能处理长程、不确定的任务。'},
+      {chip:'case', q:'给买方研究做 agent,什么任务适合交给它、什么必须人来把关?',
+       a:'适合:检索、汇总、初稿、数据清洗等可验证、低风险的步骤;必须人把关:最终判断、有合规/法律后果的动作、任何不可逆操作——正好对应你 SKILL.md + 人审的工作流。'},
+      {q:'Skill(SKILL.md)、RAG、fine-tuning 都能给模型"补东西",区别和适用场景是什么?',
+       a:'Skill=按需触发的流程/方法包(怎么做);RAG=外挂事实知识(查什么);fine-tuning=改权重里的行为/风格。三者正交,常组合使用。'},
+    ],
+    project:{ color:'#B42318',
+      title:'买方研究 Agent · 你的实战作品', tag:'项目 5 · 结课 / GitHub 主作品',
+      brief:'综合所学,搭一个面向你工作的小 agent 或工具。例如:输入公司名 → 检索 → 按你的尽调框架(SKILL.md)输出结构化初稿,带工具调用 + RAG + 一个简单 eval。',
+      deliver:'repo + README + demo,作为你 open-source credibility 的实战作品。',
+      accept:'至少有检索/工具调用之一、有一个 SKILL.md 式的结构化方法、有几个 eval case、README 讲清设计取舍。' }
+  },
+];
+
+const root = document.getElementById('stages');
+root.innerHTML = stages.map((s,si)=>{
+  const qs = s.questions.map((it,qi)=>{
+    const chip = it.chip ? `<span class="q-chip ${it.chip==='dd'?'chip-dd':'chip-case'}">${it.chip==='dd'?'尽调':'案例'}</span>` : '';
+    return `<div class="q">
+      <div class="q-q">${chip}${qi+1}. ${it.q}</div>
+      <button class="q-toggle" data-s="${si}" data-q="${qi}">看答案 ▾</button>
+      <div class="q-ans" id="a-${si}-${qi}">${it.a}</div>
+    </div>`;
+  }).join('');
+  const p = s.project;
+  const proj = `<div class="proj" style="border-color:${p.color}33; background:${p.color}0D;">
+    <div class="p-tag" style="color:${p.color};">${p.tag}</div>
+    <div class="p-title">${p.title}</div>
+    <div class="p-row"><span class="k">做什么</span>${p.brief}</div>
+    <div class="p-row"><span class="k">交付物</span>${p.deliver}</div>
+    <div class="p-row"><span class="k">通过标准</span>${p.accept}</div>
+  </div>`;
+  return `<div class="stage ${si===0?'open':''}">
+    <div class="st-head" data-s="${si}">
+      <div class="st-badge" style="background:${s.color};">${s.n}</div>
+      <div class="st-meta">
+        <div class="st-title">阶段 ${s.n} · ${s.title}</div>
+        <div class="st-count">${s.questions.length} 题 + 1 个实战项目</div>
+      </div>
+      <div class="st-caret">▸</div>
+    </div>
+    <div class="st-body">${qs}${proj}</div>
+  </div>`;
+}).join('');
+
+root.querySelectorAll('.st-head').forEach(h=>{
+  h.addEventListener('click', ()=> h.parentElement.classList.toggle('open'));
+});
+root.querySelectorAll('.q-toggle').forEach(b=>{
+  b.addEventListener('click', (e)=>{
+    e.stopPropagation();
+    const a = document.getElementById('a-'+b.dataset.s+'-'+b.dataset.q);
+    const open = a.style.display==='block';
+    a.style.display = open ? 'none' : 'block';
+    b.textContent = open ? '看答案 ▾' : '收起 ▴';
+  });
+});
+
+})();
+</script>
+</body>
+</html>
